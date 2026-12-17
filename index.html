@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pathfinder</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14342b;--map:#e8efe6;--paper:#fff;--blaze:#ffb000;--line:#b9cbbd}
+*{box-sizing:border-box}
+body{margin:0;background:var(--map);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',sans-serif}
+header{background:var(--ink);color:#fff;padding:14px 20px}
+.wrap{max-width:960px;margin:auto}
+header .wrap{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+.logo{font-size:1.6rem;font-weight:800}
+nav{display:flex;gap:6px}
+nav a{color:#fff;text-decoration:none;padding:8px 16px;border-radius:20px}
+nav a.on{background:var(--blaze);color:var(--ink);font-weight:600}
+main{padding:24px 20px}
+h1{margin:0 0 4px;font-size:2rem}
+.sub{margin:0 0 20px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:20px}
+.card{background:var(--ink);color:#fff;border-radius:12px;padding:16px}
+.card b{display:block;font-size:2.2rem;color:var(--blaze)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:720px){.cols{grid-template-columns:1fr}}
+section{background:var(--paper);border-radius:12px;padding:20px;margin-bottom:20px}
+h2{margin:0 0 12px;font-size:1.3rem}
+input,select,textarea,button{font:inherit;padding:9px;border:1px solid var(--line);border-radius:6px}
+input,select,textarea{width:100%;margin-bottom:8px}
+button,.btn{background:var(--blaze);border:0;color:var(--ink);font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;padding:9px 14px;border-radius:6px}
+.x{background:none;color:#8a3b2f;padding:2px 8px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.bar{background:var(--map);border-radius:8px;height:12px;margin:4px 0 14px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--blaze)}
+.chart{display:flex;align-items:flex-end;gap:8px;height:120px}
+.chart div{flex:1;text-align:center;font-size:.8rem}
+.chart i{display:block;background:var(--ink);border-radius:4px 4px 0 0;min-height:3px}
+ol{list-style:none;padding:0;margin:12px 0}
+ol li{position:relative;padding:0 0 18px 34px}
+ol li::before{content:'';position:absolute;left:9px;top:20px;bottom:0;border-left:3px dashed var(--line)}
+ol li:last-child::before{display:none}
+ol input{position:absolute;left:0;top:2px}
+ul{list-style:none;padding:0;margin:0}
+ul li{display:flex;gap:10px;align-items:center;padding:6px 0}
+ul label{flex:1}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink);margin:0}
+.done{text-decoration:line-through;opacity:.6}
+.late{color:#8a3b2f;font-size:.85rem}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="logo">Pathfinder</div>
+  <nav>
+    <a href="#dashboard" data-page="dashboard">Dashboard</a>
+    <a href="#roadmaps" data-page="roadmaps">Roadmaps</a>
+    <a href="#tasks" data-page="tasks">Daily Tasks</a>
+  </nav>
+</div></header>
+<main class="wrap" id="view"></main>
+<script>
+const $ = (id) => document.getElementById(id);
+const templates = {
+  'Write my own': [],
+  'Full stack developer': ['HTML and CSS', 'JavaScript', 'Git and GitHub', 'Node.js', 'Databases', 'Deploy a project'],
+  'Data scientist': ['Python', 'Statistics', 'SQL', 'Data visualisation', 'Machine learning', 'Portfolio project'],
+  'Cyber security analyst': ['Networking', 'Linux', 'Security basics', 'Web security', 'Practice labs', 'Certification'],
+};
+let user = localStorage.getItem('pf-user');
+if (!user) localStorage.setItem('pf-user', (user = crypto.randomUUID()));
+let data = { goals: [], tasks: [] };
+const dayKey = (d = new Date()) => d.toLocaleDateString('en-CA');
+let chosenDay = dayKey();
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const percent = (list) => list.length ? Math.round(100 * list.filter((x) => x.done).length / list.length) : 0;
+
+async function api(url, method = 'GET', body) {
+  const res = await fetch('/api/' + url, { method, headers: { 'x-user': user }, body: body && JSON.stringify(body) });
+  const out = await res.json();
+  if (!res.ok) { alert(out.error); throw new Error(out.error); }
+  return out;
+}
+
+function streak() {
+  const days = new Set(data.tasks.filter((t) => t.done).map((t) => t.day));
+  const d = new Date();
+  if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  let count = 0;
+  while (days.has(dayKey(d))) { count++; d.setDate(d.getDate() - 1); }
+  return count;
+}
+
+const check = (type, item) => `<input type="checkbox" id="${type}${item.id}" data-toggle="${type}/${item.id}" ${item.done ? 'checked' : ''}>
+  <label for="${type}${item.id}" class="${item.done ? 'done' : ''}">${esc(item.title)}</label>`;
+const tasksFor = (day) => data.tasks.filter((t) => t.day === day || (day === dayKey() && !t.done && t.day < day));
+
+const pages = {
+  dashboard() {
+    const today = tasksFor(dayKey());
+    const week = [...Array(7)].map((_, i) => {
+      const d = new Date(); d.setDate(d.getDate() - 6 + i);
+      return { name: d.toLocaleDateString('en', { weekday: 'short' }), n: data.tasks.filter((t) => t.done && t.day === dayKey(d)).length };
+    });
+    const top = Math.max(1, ...week.map((w) => w.n));
+    return `<h1>Dashboard</h1><p class="sub">Your progress at a glance.</p>
+    <div class="cards">
+      <div class="card"><b>${data.goals.length}</b>active goals</div>
+      <div class="card"><b>${percent(data.goals.flatMap((g) => g.steps))}%</b>roadmap complete</div>
+      <div class="card"><b>${percent(today)}%</b>of today done</div>
+      <div class="card"><b>${streak()}</b>day streak</div>
+    </div>
+    <div class="cols">
+      <section><h2>Goal progress</h2>${data.goals.map((g) => `<div>${esc(g.title)} (${percent(g.steps)}%)</div>
+        <div class="bar"><i style="width:${percent(g.steps)}%"></i></div>`).join('') || 'No goals yet. <a href="#roadmaps">Create a roadmap</a>.'}</section>
+      <section><h2>Tasks finished this week</h2><div class="chart">${week.map((w) =>
+        `<div>${w.n}<i style="height:${w.n * 80 / top}px"></i>${w.name}</div>`).join('')}</div></section>
+    </div>
+    <section><h2>Today’s tasks</h2><ul>${today.map((t) => `<li>${check('tasks', t)}</li>`).join('') || '<li>Nothing planned yet.</li>'}</ul>
+    <a class="btn" href="#tasks">Manage daily tasks</a></section>`;
+  },
+  roadmaps() {
+    return `<h1>Roadmaps</h1><p class="sub">Turn a big goal into steps you can follow.</p>
+    <section><h2>Plan a new goal</h2>
+      <select id="template" aria-label="Starter roadmap">${Object.keys(templates).map((k) => `<option>${k}</option>`).join('')}</select>
+      <input id="title" placeholder="Your goal" aria-label="Goal">
+      <textarea id="steps" rows="5" placeholder="One step per line" aria-label="Steps"></textarea>
+      <label>Target date <input id="due" type="date"></label>
+      <button data-act="addGoal">Create roadmap</button></section>
+    ${data.goals.map((g) => `<section><h2>${esc(g.title)}</h2>
+      <div>${percent(g.steps)}% complete${g.due ? ', target ' + esc(g.due) : ''}</div>
+      <ol>${g.steps.map((s) => `<li>${check('steps', s)}</li>`).join('')}</ol>
+      <button class="x" data-delete="goals/${g.id}">Delete goal</button></section>`).join('')}`;
+  },
+  tasks() {
+    const list = tasksFor(chosenDay);
+    return `<h1>Daily Tasks</h1><p class="sub">Small tasks, done every day, build the path.</p>
+    <section><label>Choose a day <input id="day" type="date" value="${chosenDay}"></label>
+      <input id="task" placeholder="What will you do on this day?" aria-label="New task">
+      <button data-act="addTask">Add task</button></section>
+    <section><h2>${chosenDay === dayKey() ? 'Today' : esc(chosenDay)}: ${percent(list)}% done</h2>
+      <ul>${list.map((t) => `<li>${check('tasks', t)}${t.day < chosenDay ? '<span class="late">from ' + esc(t.day) + '</span>' : ''}
+        <button class="x" data-delete="tasks/${t.id}" aria-label="Delete task">✕</button></li>`).join('') || '<li>No tasks for this day.</li>'}</ul></section>`;
+  },
+};
+
+function render() {
+  const page = pages[location.hash.slice(1)] ? location.hash.slice(1) : 'dashboard';
+  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.page === page));
+  $('view').innerHTML = pages[page]();
+}
+async function load() { data = await api('data'); render(); }
+
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'template') {
+    const list = templates[e.target.value];
+    $('title').value = list.length ? 'Become a ' + e.target.value.toLowerCase() : '';
+    $('steps').value = list.join('\n');
+  }
+  if (e.target.id === 'day' && e.target.value) { chosenDay = e.target.value; render(); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'task') document.querySelector('[data-act=addTask]').click(); });
+document.addEventListener('click', async (e) => {
+  const { toggle, delete: remove, act } = e.target.dataset;
+  if (toggle) await api(toggle, 'PATCH');
+  else if (remove) { if (!confirm('Delete this?')) return; await api(remove, 'DELETE'); }
+  else if (act === 'addGoal') {
+    const steps = $('steps').value.split('\n').filter((s) => s.trim());
+    if (!steps.length) return alert('Add at least one step');
+    await api('goals', 'POST', { title: $('title').value, due: $('due').value, steps });
+  } else if (act === 'addTask') await api('tasks', 'POST', { title: $('task').value, day: chosenDay });
+  else return;
+  load();
+});
+window.addEventListener('hashchange', render);
+load();
+</script>
+</body>
+</html>

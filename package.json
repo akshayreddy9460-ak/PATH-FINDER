@@ -1,0 +1,8 @@
+{
+  "name": "pathfinder",
+  "version": "1.0.0",
+  "description": "Goal roadmaps, dashboard and daily tasks",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22.13" }
+}
